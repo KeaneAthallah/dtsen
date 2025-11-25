@@ -8,6 +8,11 @@ use Illuminate\Support\Facades\Route;
 Route::get('/', function () {
     return view('welcome');
 });
+// Put this in routes/web.php temporarily
+Route::any('/debug', function () {
+    dd(request()->fullUrl(), request()->path());
+});
+
 
 Route::middleware('auth')->prefix('dashboard')->group(function () {
     Route::get('/', [FamilyDataController::class, 'index'])->name('dashboard');
@@ -36,8 +41,8 @@ Route::middleware('auth')->prefix('dashboard')->group(function () {
         Route::get('/clear-cache', [DataKependudukan::class, 'clearCache'])->name('clearCache');
         Route::get('/{id}', [DataKependudukan::class, 'show'])->name('show');
     });
-    Route::get('/family-data/statistics', [DataKependudukan::class, 'statistics'])
-        ->name('family-data.statistics');
+    Route::get('/statistics', [DataKependudukan::class, 'statistics'])->name('statistics');
+    Route::get('/statistics/api', [DataKependudukan::class, 'statisticsApi'])->name('statistics.api');
 
     // FAMILY DATA ROUTES
     Route::prefix('family-data')->group(function () {

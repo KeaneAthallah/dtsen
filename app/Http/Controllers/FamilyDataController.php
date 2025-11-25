@@ -18,20 +18,36 @@ class FamilyDataController extends Controller
             ->with(['relasi_jika_ada'])
             ->paginate(50);
 
-        // Optimized: Single query for all statistics
-        $statistics = DB::table('family_data')
-            ->selectRaw('
-                COUNT(*) as total_penduduk,
-                COUNT(DISTINCT nkk) as total_keluarga,
-                SUM(CASE WHEN jenis_kelamin = "Laki-laki" THEN 1 ELSE 0 END) as laki_laki,
-                SUM(CASE WHEN jenis_kelamin = "Perempuan" THEN 1 ELSE 0 END) as perempuan,
-                SUM(CASE WHEN PBI_JK = 1 THEN 1 ELSE 0 END) as penerima_pbi,
-                SUM(CASE WHEN bansos_pkh = 1 THEN 1 ELSE 0 END) as penerima_pkh,
-                SUM(CASE WHEN bansos_sembako = 1 THEN 1 ELSE 0 END) as penerima_sembako,
-                SUM(CASE WHEN disabilitas IS NOT NULL AND disabilitas != "" THEN 1 ELSE 0 END) as total_disabilitas
-            ')
-            ->where('kabupaten', $kabupaten)
-            ->first();
+        // Optimized: Using the same logic as getDynamicStats
+        $statsQuery = FamilyData::where('kabupaten', $kabupaten);
+
+        $total_penduduk = (clone $statsQuery)->count();
+        $total_keluarga = (clone $statsQuery)->distinct('nkk')->count('nkk');
+        $penerima_pbi = (clone $statsQuery)->where('PBI_JK', true)->count();
+        $penerima_pkh = (clone $statsQuery)->where('bansos_pkh', true)->count();
+        $penerima_sembako = (clone $statsQuery)->where('bansos_sembako', true)->count();
+        $total_disabilitas = (clone $statsQuery)
+            ->where('disabilitas', '!=', 'Tidak Ada')
+            ->whereNotNull('disabilitas')
+            ->where('disabilitas', '!=', '')
+            ->count();
+
+        $genderStats = (clone $statsQuery)
+            ->select('jenis_kelamin', DB::raw('count(*) as total'))
+            ->groupBy('jenis_kelamin')
+            ->get()
+            ->pluck('total', 'jenis_kelamin');
+
+        $statistics = (object) [
+            'total_penduduk' => $total_penduduk,
+            'total_keluarga' => $total_keluarga,
+            'laki_laki' => $genderStats['Laki-laki'] ?? $genderStats['L'] ?? 0,
+            'perempuan' => $genderStats['Perempuan'] ?? $genderStats['P'] ?? 0,
+            'penerima_pbi' => $penerima_pbi,
+            'penerima_pkh' => $penerima_pkh,
+            'penerima_sembako' => $penerima_sembako,
+            'total_disabilitas' => $total_disabilitas
+        ];
 
         return view('kabupaten-detail', compact('kabupaten', 'data', 'statistics'));
     }
@@ -41,62 +57,81 @@ class FamilyDataController extends Controller
      */
     public function index()
     {
-        // Optimized: Single query for all card statistics
-        $cardStats = DB::table('family_data')
-            ->selectRaw('
-                COUNT(*) as total_penduduk,
-                COUNT(DISTINCT nkk) as total_keluarga,
-                COUNT(DISTINCT kabupaten) as total_kabupaten,
-                SUM(CASE WHEN DATE(updated_at) = CURDATE() THEN 1 ELSE 0 END) as data_terupdate
-            ')
-            ->first();
+        // Optimized: Using cloned queries for accurate statistics
+        $baseQuery = FamilyData::query();
 
-        $totalPenduduk = $cardStats->total_penduduk;
-        $totalKeluarga = $cardStats->total_keluarga;
-        $totalKabupaten = $cardStats->total_kabupaten;
-        $dataTerupdate = $cardStats->data_terupdate;
+        $totalPenduduk = (clone $baseQuery)->count();
+        $totalKeluarga = (clone $baseQuery)->distinct('nkk')->count('nkk');
+        $totalKabupaten = (clone $baseQuery)->distinct('kabupaten')->count('kabupaten');
+        $dataTerupdate = (clone $baseQuery)
+            ->whereDate('updated_at', DB::raw('CURDATE()'))
+            ->count();
 
-        // Map data - Optimized with single union query
-        $mapData = DB::query()
-            ->fromSub(function ($query) {
-                // Kabupaten level data
-                $query->from('family_data')
-                    ->select(
-                        'kabupaten',
-                        'kode_kabupaten',
-                        DB::raw('NULL as kecamatan'),
-                        DB::raw('NULL as kode_wilayah'),
-                        DB::raw('COUNT(*) as total_penduduk'),
-                        DB::raw('COUNT(DISTINCT nkk) as total_keluarga'),
-                        DB::raw('SUM(CASE WHEN PBI_JK = 1 THEN 1 ELSE 0 END) as penerima_pbi'),
-                        DB::raw('SUM(CASE WHEN bansos_pkh = 1 THEN 1 ELSE 0 END) as penerima_pkh'),
-                        DB::raw('SUM(CASE WHEN bansos_sembako = 1 THEN 1 ELSE 0 END) as penerima_sembako'),
-                        DB::raw('SUM(CASE WHEN disabilitas IS NOT NULL AND disabilitas != "" THEN 1 ELSE 0 END) as total_disabilitas')
-                    )
-                    ->groupBy('kabupaten', 'kode_kabupaten')
+        // Map data - Kabupaten level
+        $kabupatenData = FamilyData::select(
+            'kabupaten',
+            'kode_kabupaten',
+            DB::raw('NULL as kecamatan'),
+            DB::raw('NULL as kode_wilayah')
+        )
+            ->groupBy('kabupaten', 'kode_kabupaten')
+            ->get()
+            ->map(function ($item) {
+                $kabupatenQuery = FamilyData::where('kabupaten', $item->kabupaten);
 
-                    // Kecamatan level data
-                    ->unionAll(
-                        DB::table('family_data')
-                            ->select(
-                                'kabupaten',
-                                'kode_kabupaten',
-                                'kecamatan',
-                                'kode_wilayah',
-                                DB::raw('COUNT(*) as total_penduduk'),
-                                DB::raw('COUNT(DISTINCT nkk) as total_keluarga'),
-                                DB::raw('SUM(CASE WHEN PBI_JK = 1 THEN 1 ELSE 0 END) as penerima_pbi'),
-                                DB::raw('SUM(CASE WHEN bansos_pkh = 1 THEN 1 ELSE 0 END) as penerima_pkh'),
-                                DB::raw('SUM(CASE WHEN bansos_sembako = 1 THEN 1 ELSE 0 END) as penerima_sembako'),
-                                DB::raw('SUM(CASE WHEN disabilitas IS NOT NULL AND disabilitas != "" THEN 1 ELSE 0 END) as total_disabilitas')
-                            )
-                            ->whereNotNull('kecamatan')
-                            ->where('kecamatan', '!=', '')
-                            ->groupBy('kabupaten', 'kode_kabupaten', 'kecamatan', 'kode_wilayah')
-                    );
-            }, 'combined')
-            ->orderBy('kabupaten')
-            ->get();
+                return (object) [
+                    'kabupaten' => $item->kabupaten,
+                    'kode_kabupaten' => $item->kode_kabupaten,
+                    'kecamatan' => null,
+                    'kode_wilayah' => null,
+                    'total_penduduk' => (clone $kabupatenQuery)->count(),
+                    'total_keluarga' => (clone $kabupatenQuery)->distinct('nkk')->count('nkk'),
+                    'penerima_pbi' => (clone $kabupatenQuery)->where('PBI_JK', true)->count(),
+                    'penerima_pkh' => (clone $kabupatenQuery)->where('bansos_pkh', true)->count(),
+                    'penerima_sembako' => (clone $kabupatenQuery)->where('bansos_sembako', true)->count(),
+                    'total_disabilitas' => (clone $kabupatenQuery)
+                        ->where('disabilitas', '!=', 'Tidak Ada')
+                        ->whereNotNull('disabilitas')
+                        ->where('disabilitas', '!=', '')
+                        ->count()
+                ];
+            });
+
+        // Map data - Kecamatan level
+        $kecamatanData = FamilyData::select(
+            'kabupaten',
+            'kode_kabupaten',
+            'kecamatan',
+            'kode_wilayah'
+        )
+            ->whereNotNull('kecamatan')
+            ->where('kecamatan', '!=', '')
+            ->groupBy('kabupaten', 'kode_kabupaten', 'kecamatan', 'kode_wilayah')
+            ->get()
+            ->map(function ($item) {
+                $kecamatanQuery = FamilyData::where('kabupaten', $item->kabupaten)
+                    ->where('kecamatan', $item->kecamatan);
+
+                return (object) [
+                    'kabupaten' => $item->kabupaten,
+                    'kode_kabupaten' => $item->kode_kabupaten,
+                    'kecamatan' => $item->kecamatan,
+                    'kode_wilayah' => $item->kode_wilayah,
+                    'total_penduduk' => (clone $kecamatanQuery)->count(),
+                    'total_keluarga' => (clone $kecamatanQuery)->distinct('nkk')->count('nkk'),
+                    'penerima_pbi' => (clone $kecamatanQuery)->where('PBI_JK', true)->count(),
+                    'penerima_pkh' => (clone $kecamatanQuery)->where('bansos_pkh', true)->count(),
+                    'penerima_sembako' => (clone $kecamatanQuery)->where('bansos_sembako', true)->count(),
+                    'total_disabilitas' => (clone $kecamatanQuery)
+                        ->where('disabilitas', '!=', 'Tidak Ada')
+                        ->whereNotNull('disabilitas')
+                        ->where('disabilitas', '!=', '')
+                        ->count()
+                ];
+            });
+
+        // Merge kabupaten and kecamatan data
+        $mapData = $kabupatenData->merge($kecamatanData)->sortBy('kabupaten')->values();
 
         // Optimized: Limit query before grouping
         $recentActivities = FamilyData::select('kabupaten', 'updated_at')
@@ -121,44 +156,7 @@ class FamilyDataController extends Controller
     /**
      * Store a newly created resource in storage.
      */
-    public function store(Request $request)
-    {
-        $validated = $request->validate([
-            'kode_kabupaten' => 'nullable|string|max:10',
-            'kode_wilayah' => 'nullable|string|max:20',
-            'provinsi' => 'nullable|string|max:100',
-            'kabupaten' => 'nullable|string|max:100',
-            'kecamatan' => 'nullable|string|max:100',
-            'desa_kelurahan' => 'nullable|string|max:100',
-            'alamat' => 'nullable|string',
-            'dusun' => 'nullable|string|max:100',
-            'rt' => 'nullable|string|max:10',
-            'rw' => 'nullable|string|max:10',
-            'desil_nasional' => 'nullable|string|max:10',
-            'nkk' => 'nullable|string|size:16',
-            'nik' => 'nullable|string|size:16',
-            'nama' => 'nullable|string|max:150',
-            'jenis_kelamin' => 'nullable|in:L,P',
-            'tanggal_lahir' => 'nullable|date',
-            'tempat_lahir' => 'nullable|string|max:100',
-            'status_perkawinan' => 'nullable|string|max:50',
-            'hubungan_keluarga' => 'nullable|string|max:50',
-            'keberadaan_anggota_keluarga' => 'nullable|string|max:50',
-            'disabilitas' => 'nullable|string|max:50',
-            'keterangan_disabilitas' => 'nullable|string',
-            'PBI_JK' => 'boolean',
-            'bansos_pkh' => 'boolean',
-            'bansos_sembako' => 'boolean',
-            'nama_ibu_kandung' => 'nullable|string|max:150',
-        ]);
 
-        $familyData = FamilyData::create($validated);
-
-        return response()->json([
-            'message' => 'Data berhasil ditambahkan',
-            'data' => $familyData
-        ], 201);
-    }
 
     /**
      * Display the specified resource.
@@ -171,84 +169,40 @@ class FamilyDataController extends Controller
 
     public function getKabupatenDetail($kabupaten)
     {
-        // Optimized: Use DB::table for better performance
-        $data = DB::table('family_data')
-            ->selectRaw('
-                COUNT(*) as total_penduduk,
-                COUNT(DISTINCT nkk) as total_keluarga,
-                SUM(CASE WHEN jenis_kelamin = "Laki-laki" THEN 1 ELSE 0 END) as laki_laki,
-                SUM(CASE WHEN jenis_kelamin = "Perempuan" THEN 1 ELSE 0 END) as perempuan,
-                SUM(CASE WHEN PBI_JK = 1 THEN 1 ELSE 0 END) as penerima_pbi,
-                SUM(CASE WHEN bansos_pkh = 1 THEN 1 ELSE 0 END) as penerima_pkh,
-                SUM(CASE WHEN bansos_sembako = 1 THEN 1 ELSE 0 END) as penerima_sembako,
-                SUM(CASE WHEN disabilitas IS NOT NULL AND disabilitas != "" THEN 1 ELSE 0 END) as total_disabilitas
-            ')
-            ->where('kabupaten', $kabupaten)
-            ->first();
+        // Optimized: Using the same logic as getDynamicStats
+        $statsQuery = FamilyData::where('kabupaten', $kabupaten);
+
+        $total_penduduk = (clone $statsQuery)->count();
+        $total_keluarga = (clone $statsQuery)->distinct('nkk')->count('nkk');
+        $penerima_pbi = (clone $statsQuery)->where('PBI_JK', true)->count();
+        $penerima_pkh = (clone $statsQuery)->where('bansos_pkh', true)->count();
+        $penerima_sembako = (clone $statsQuery)->where('bansos_sembako', true)->count();
+        $total_disabilitas = (clone $statsQuery)
+            ->where('disabilitas', '!=', 'Tidak Ada')
+            ->whereNotNull('disabilitas')
+            ->where('disabilitas', '!=', '')
+            ->count();
+
+        $genderStats = (clone $statsQuery)
+            ->select('jenis_kelamin', DB::raw('count(*) as total'))
+            ->groupBy('jenis_kelamin')
+            ->get()
+            ->pluck('total', 'jenis_kelamin');
+
+        $data = (object) [
+            'total_penduduk' => $total_penduduk,
+            'total_keluarga' => $total_keluarga,
+            'laki_laki' => $genderStats['Laki-laki'] ?? $genderStats['L'] ?? 0,
+            'perempuan' => $genderStats['Perempuan'] ?? $genderStats['P'] ?? 0,
+            'penerima_pbi' => $penerima_pbi,
+            'penerima_pkh' => $penerima_pkh,
+            'penerima_sembako' => $penerima_sembako,
+            'total_disabilitas' => $total_disabilitas
+        ];
 
         return response()->json($data);
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(Request $request, $id)
-    {
-        $familyData = FamilyData::findOrFail($id);
-
-        $validated = $request->validate([
-            'kode_kabupaten' => 'nullable|string|max:10',
-            'kode_wilayah' => 'nullable|string|max:20',
-            'provinsi' => 'nullable|string|max:100',
-            'kabupaten' => 'nullable|string|max:100',
-            'kecamatan' => 'nullable|string|max:100',
-            'desa_kelurahan' => 'nullable|string|max:100',
-            'alamat' => 'nullable|string',
-            'dusun' => 'nullable|string|max:100',
-            'rt' => 'nullable|string|max:10',
-            'rw' => 'nullable|string|max:10',
-            'desil_nasional' => 'nullable|string|max:10',
-            'nkk' => 'nullable|string|size:16',
-            'nik' => 'nullable|string|size:16',
-            'nama' => 'nullable|string|max:150',
-            'jenis_kelamin' => 'nullable|in:L,P',
-            'tanggal_lahir' => 'nullable|date',
-            'tempat_lahir' => 'nullable|string|max:100',
-            'status_perkawinan' => 'nullable|string|max:50',
-            'hubungan_keluarga' => 'nullable|string|max:50',
-            'keberadaan_anggota_keluarga' => 'nullable|string|max:50',
-            'disabilitas' => 'nullable|string|max:50',
-            'keterangan_disabilitas' => 'nullable|string',
-            'PBI_JK' => 'boolean',
-            'bansos_pkh' => 'boolean',
-            'bansos_sembako' => 'boolean',
-            'nama_ibu_kandung' => 'nullable|string|max:150',
-        ]);
-
-        $familyData->update($validated);
-
-        return response()->json([
-            'message' => 'Data berhasil diperbarui',
-            'data' => $familyData
-        ]);
-    }
-
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy($id)
-    {
-        $familyData = FamilyData::findOrFail($id);
-        $familyData->delete();
-
-        return response()->json([
-            'message' => 'Data berhasil dihapus'
-        ]);
-    }
-
-    /**
-     * Get family members by NKK
-     */
     public function getByFamily($nkk)
     {
         $familyMembers = FamilyData::byNKK($nkk)->get();
@@ -265,28 +219,30 @@ class FamilyDataController extends Controller
      */
     public function statistics()
     {
-        // Optimized: Single query for all statistics
-        $statsQuery = DB::table('family_data')
-            ->selectRaw('
-                COUNT(*) as total_records,
-                COUNT(DISTINCT nkk) as total_families,
-                SUM(CASE WHEN PBI_JK = 1 THEN 1 ELSE 0 END) as pbi_jk_recipients,
-                SUM(CASE WHEN bansos_pkh = 1 THEN 1 ELSE 0 END) as pkh_recipients,
-                SUM(CASE WHEN bansos_sembako = 1 THEN 1 ELSE 0 END) as sembako_recipients,
-                SUM(CASE WHEN jenis_kelamin = "L" THEN 1 ELSE 0 END) as male,
-                SUM(CASE WHEN jenis_kelamin = "P" THEN 1 ELSE 0 END) as female
-            ')
-            ->first();
+        // Optimized: Using cloned queries for accurate statistics
+        $baseQuery = FamilyData::query();
+
+        $total_records = (clone $baseQuery)->count();
+        $total_families = (clone $baseQuery)->distinct('nkk')->count('nkk');
+        $pbi_jk_recipients = (clone $baseQuery)->where('PBI_JK', true)->count();
+        $pkh_recipients = (clone $baseQuery)->where('bansos_pkh', true)->count();
+        $sembako_recipients = (clone $baseQuery)->where('bansos_sembako', true)->count();
+
+        $genderStats = (clone $baseQuery)
+            ->select('jenis_kelamin', DB::raw('count(*) as total'))
+            ->groupBy('jenis_kelamin')
+            ->get()
+            ->pluck('total', 'jenis_kelamin');
 
         $stats = [
-            'total_records' => $statsQuery->total_records,
-            'total_families' => $statsQuery->total_families,
-            'pbi_jk_recipients' => $statsQuery->pbi_jk_recipients,
-            'pkh_recipients' => $statsQuery->pkh_recipients,
-            'sembako_recipients' => $statsQuery->sembako_recipients,
+            'total_records' => $total_records,
+            'total_families' => $total_families,
+            'pbi_jk_recipients' => $pbi_jk_recipients,
+            'pkh_recipients' => $pkh_recipients,
+            'sembako_recipients' => $sembako_recipients,
             'gender_distribution' => [
-                'male' => $statsQuery->male,
-                'female' => $statsQuery->female,
+                'male' => $genderStats['L'] ?? 0,
+                'female' => $genderStats['P'] ?? 0,
             ],
         ];
 

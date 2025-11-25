@@ -9,6 +9,7 @@
     <title>{{ config('app.name', 'DTSEN') }} - Sulawesi Tengah</title>
 
     <!-- Fonts -->
+    @stack('scripts')
     <link rel="preconnect" href="https://fonts.bunny.net">
     <link href="https://fonts.bunny.net/css?family=figtree:400,500,600&display=swap" rel="stylesheet" />
 
@@ -110,7 +111,7 @@
                     <p class="px-4 text-xs font-semibold text-blue-300 uppercase tracking-wider">Laporan</p>
                 </div>
 
-                <a href="{{ route('family-data.statistics') }}"
+                <a href="{{ route('maintenance') }}"
                     class="flex items-center space-x-3 px-4 py-3 rounded-lg text-blue-100 hover:bg-blue-700 hover:text-white transition">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -120,7 +121,7 @@
                     <span class="font-medium">Laporan Statistik</span>
                 </a>
 
-                <a href="{{ route('maintenance') }}"
+                <a href="{{ route('statistics') }}"
                     class="flex items-center space-x-3 px-4 py-3 rounded-lg text-blue-100 hover:bg-blue-700 hover:text-white transition">
                     <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
