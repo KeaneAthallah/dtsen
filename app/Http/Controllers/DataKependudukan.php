@@ -2,10 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Exports\FamilyDataExport;
 use App\Models\FamilyData;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Maatwebsite\Excel\Facades\Excel;
 
 class DataKependudukan extends Controller
 {
@@ -404,7 +406,10 @@ class DataKependudukan extends Controller
         Cache::forget('kependudukan_stats');
         return redirect()->back()->with('success', 'Cache berhasil dibersihkan');
     }
-
+    public function exportFamilyData()
+    {
+        return Excel::download(new FamilyDataExport, 'family_data.csv', \Maatwebsite\Excel\Excel::CSV);
+    }
     public function create() {}
     public function store(Request $request) {}
     public function edit(string $id) {}

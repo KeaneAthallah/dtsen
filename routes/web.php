@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DataKependudukan;
 use App\Http\Controllers\FamilyDataController;
+use App\Http\Controllers\Map;
 use App\Http\Controllers\ProfileController;
 use Illuminate\Support\Facades\Route;
 
@@ -19,6 +20,8 @@ Route::middleware('auth')->prefix('dashboard')->group(function () {
     Route::get('/maintenance', function () {
         return view('maintenance');
     })->name('maintenance');
+    Route::get('/map', [Map::class, 'index'])->name('map');
+    Route::get('/export/family-data', [DataKependudukan::class, 'exportFamilyData'])->name('exportdata');
 
     Route::get('/kabupaten/{kabupaten}', [FamilyDataController::class, 'showKabupatenDetail'])
         ->name('dashboard.kabupaten.show');
